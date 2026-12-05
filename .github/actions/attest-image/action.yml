@@ -14,6 +14,12 @@ inputs:
     description: Image digest (sha256:...). Defaults to the digest in image.
     required: false
     default: ''
+  source-commit:
+    description: >-
+      Full commit SHA the image was built from, when it differs from the
+      workflow commit. The provenance then names this commit as its source.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -24,6 +30,7 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         DIGEST: ${{ inputs.digest }}
+        SOURCE_COMMIT: ${{ inputs.source-commit }}
       run: |
         set -euo pipefail
         name="${IMAGE%@*}"
@@ -33,9 +40,16 @@ runs:
           echo "Unexpected image digest: $DIGEST" >&2
           exit 1
         }
+        source="${SOURCE_COMMIT:-$GITHUB_SHA}"
+        [[ "$source" =~ ^[0-9a-f]{40}$ ]] || {
+          echo "Unexpected source commit: $source" >&2
+          exit 1
+        }
         {
           echo "name=$name"
           echo "digest=$DIGEST"
+          echo "source=$source"
+          if [[ "$source" == "$GITHUB_SHA" ]]; then echo 'pinned=false'; else echo 'pinned=true'; fi
         } >>"$GITHUB_OUTPUT"
 
     - id: existing
@@ -43,6 +57,7 @@ runs:
       shell: bash
       env:
         SUBJECT: ${{ steps.subject.outputs.name }}@${{ steps.subject.outputs.digest }}
+        SOURCE: ${{ steps.subject.outputs.source }}
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
@@ -69,11 +84,71 @@ runs:
         "$SYFT" scan "registry:$SUBJECT" --quiet --output "spdx-json=$RUNNER_TEMP/image.spdx.json"
 
     - name: Attest build provenance
-      if: steps.existing.outputs.found != 'true'
+      if: steps.existing.outputs.found != 'true' && steps.subject.outputs.pinned != 'true'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-name: ${{ steps.subject.outputs.name }}
         subject-digest: ${{ steps.subject.outputs.digest }}
+        push-to-registry: true
+        create-storage-record: false
+
+    # The generated provenance always names the workflow commit. A pinned build
+    # records the commit it was built from instead, in the same SLSA layout.
+    - name: Generate pinned-source provenance
+      if: steps.existing.outputs.found != 'true' && steps.subject.outputs.pinned == 'true'
+      shell: bash
+      env:
+        SOURCE: ${{ steps.subject.outputs.source }}
+      run: |
+        set -euo pipefail
+        workflow_path="${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY"/}"
+        jq -n \
+          --arg server "$GITHUB_SERVER_URL" \
+          --arg repository "$GITHUB_REPOSITORY" \
+          --arg ref "$GITHUB_REF" \
+          --arg path "${workflow_path%@*}" \
+          --arg workflow_ref "$GITHUB_WORKFLOW_REF" \
+          --arg workflow_sha "$GITHUB_SHA" \
+          --arg event "$GITHUB_EVENT_NAME" \
+          --arg repository_id "$GITHUB_REPOSITORY_ID" \
+          --arg owner_id "$GITHUB_REPOSITORY_OWNER_ID" \
+          --arg runner "${RUNNER_ENVIRONMENT:-github-hosted}" \
+          --arg source "$SOURCE" \
+          --arg run_id "$GITHUB_RUN_ID" \
+          --arg attempt "$GITHUB_RUN_ATTEMPT" \
+          '{
+            buildDefinition: {
+              buildType: "https://actions.github.io/buildtypes/workflow/v1",
+              externalParameters: {
+                workflow: { ref: $ref, repository: "\($server)/\($repository)", path: $path }
+              },
+              internalParameters: {
+                github: {
+                  event_name: $event,
+                  repository_id: $repository_id,
+                  repository_owner_id: $owner_id,
+                  runner_environment: $runner,
+                  workflow_sha: $workflow_sha
+                }
+              },
+              resolvedDependencies: [
+                { uri: "git+\($server)/\($repository)", digest: { gitCommit: $source } }
+              ]
+            },
+            runDetails: {
+              builder: { id: "\($server)/\($workflow_ref)" },
+              metadata: { invocationId: "\($server)/\($repository)/actions/runs/\($run_id)/attempts/\($attempt)" }
+            }
+          }' >"$RUNNER_TEMP/provenance.json"
+
+    - name: Attest pinned-source provenance
+      if: steps.existing.outputs.found != 'true' && steps.subject.outputs.pinned == 'true'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: ${{ steps.subject.outputs.name }}
+        subject-digest: ${{ steps.subject.outputs.digest }}
+        predicate-type: https://slsa.dev/provenance/v1
+        predicate-path: ${{ runner.temp }}/provenance.json
         push-to-registry: true
         create-storage-record: false
 
@@ -91,6 +166,7 @@ runs:
       shell: bash
       env:
         SUBJECT: ${{ steps.subject.outputs.name }}@${{ steps.subject.outputs.digest }}
+        SOURCE: ${{ steps.subject.outputs.source }}
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
