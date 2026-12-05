@@ -141,6 +141,7 @@ jobs:
         uses: ./.github/actions/attest-image
         with:
           image: ${{ steps.release.outputs.image }}
+          reused: ${{ steps.release.outputs.reused == 'true' }}
       - name: Release summary
         env:
           IMAGE: ${{ steps.release.outputs.image }}
