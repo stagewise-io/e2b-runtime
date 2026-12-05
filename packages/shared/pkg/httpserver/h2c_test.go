@@ -144,6 +144,29 @@ func TestConfigureH2CUpgradeServesRequestAsFirstStream(t *testing.T) {
 	}
 }
 
+func TestConfigureH2CRejectsMalformedUpgradeSettings(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("malformed upgrade reached the application handler")
+	}))
+	ConfigureH2C(server.Config)
+	server.Start()
+	t.Cleanup(server.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	req.Header.Set("Connection", "Upgrade, HTTP2-Settings")
+	req.Header.Set("HTTP2-Settings", "not base64url!")
+	req.Header.Set("Upgrade", "h2c")
+
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
 func TestConfigureH2CLimitsUpgradeRequestBodyOnly(t *testing.T) {
 	t.Parallel()
 

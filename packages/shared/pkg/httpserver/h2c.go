@@ -88,11 +88,14 @@ func (s *h2cServer) servePriorKnowledge(w http.ResponseWriter, r *http.Request) 
 // connection can replay it as stream 1.
 func (s *h2cServer) serveUpgrade(w http.ResponseWriter, r *http.Request) {
 	settings, err := h2cSettings(r.Header)
-	if err == nil {
-		var body []byte
-		body, err = io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+
+		return
 	}
+
+	body, err := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 
