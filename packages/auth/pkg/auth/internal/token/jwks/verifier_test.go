@@ -172,6 +172,17 @@ func TestVerifierRejectsJWKSWithOnlyShortRSAKeys(t *testing.T) {
 	require.ErrorContains(t, err, "2048 bits, below the 3072-bit minimum")
 }
 
+func TestVerifierRejectsShortRSAKeyPublishedWithPrivateParameters(t *testing.T) {
+	t.Parallel()
+
+	key := newRSATestKey(t, "rsa-2048", jwt.SigningMethodRS256, 2048)
+	key.public = key.private
+	server := newStaticJWKSServer(t, key)
+
+	_, err := newTestVerifier(t, server, false)
+	require.ErrorContains(t, err, "2048 bits, below the 3072-bit minimum")
+}
+
 func TestVerifierRejectsTokensFromShortRSAKeyInMixedJWKS(t *testing.T) {
 	t.Parallel()
 
