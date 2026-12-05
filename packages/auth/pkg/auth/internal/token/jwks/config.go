@@ -22,6 +22,9 @@ const (
 type Config struct {
 	Issuer        Issuer        `json:"issuer"`
 	CacheDuration time.Duration `json:"cacheDuration"`
+	// StrictAlgorithms rejects ES256 and EdDSA keys and tokens, leaving
+	// RS*/PS* (subject to the RSA key-size floor), ES384 and ES512.
+	StrictAlgorithms bool `json:"strictAlgorithms"`
 }
 
 // Issuer describes an OIDC issuer endpoint plus audience policy.
@@ -35,8 +38,9 @@ type Issuer struct {
 // UnmarshalJSON parses `cacheDuration` from a Go duration string.
 func (e *Config) UnmarshalJSON(data []byte) error {
 	type entryJSON struct {
-		Issuer        Issuer `json:"issuer"`
-		CacheDuration string `json:"cacheDuration"`
+		Issuer           Issuer `json:"issuer"`
+		CacheDuration    string `json:"cacheDuration"`
+		StrictAlgorithms bool   `json:"strictAlgorithms"`
 	}
 
 	var raw entryJSON
@@ -45,6 +49,7 @@ func (e *Config) UnmarshalJSON(data []byte) error {
 	}
 
 	e.Issuer = raw.Issuer
+	e.StrictAlgorithms = raw.StrictAlgorithms
 
 	if raw.CacheDuration != "" {
 		duration, err := time.ParseDuration(raw.CacheDuration)

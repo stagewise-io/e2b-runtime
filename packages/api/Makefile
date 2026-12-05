@@ -91,9 +91,9 @@ run:
 	NODE_ID=integration-tests \
 	LOKI_URL=unset \
 	VOLUME_TOKEN_ISSUER=local.e2b.dev \
-	VOLUME_TOKEN_SIGNING_METHOD=ES256 \
-	VOLUME_TOKEN_SIGNING_KEY=ECDSA:LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ2xwTHZaNnZmSGNYanBvMFYKUzVncW5JM21kdTNBSGJ0UnhmcU1CNWViT3I2aFJBTkNBQVQ3MHBiSE5NY015eFRxTVJiRjN0bXNwemZQTDIwQQpldk1lWGN5MFVDMkRiRXJ2bXBuT2hDamxFT2l4TXVDRzdUekJDdllLNUM0bGdxY0FjVnZVclBwZgotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg== \
-	VOLUME_TOKEN_SIGNING_KEY_NAME=local-dev-2026-03-03 \
+	VOLUME_TOKEN_SIGNING_METHOD=ES384 \
+	VOLUME_TOKEN_SIGNING_KEY=ECDSA:LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JRzJBZ0VBTUJBR0J5cUdTTTQ5QWdFR0JTdUJCQUFpQklHZU1JR2JBZ0VCQkREZFhyOGFEM2UzUFpoWjMrUDYKWXc5emVOQlRPbVB5dWIwR2YwVnkrUXBVbkJhL2VhUlVRdEhlSW9Qc0J5bXVuUDJoWkFOaUFBU1dtZGV1bXd4NQpIbjVndFlZSmd5eFo4N05mNTdwK3RFMDRJUnBoR3Zud2VGOUsxa2RqTVF2NVluemxvazVaWCt6SHM1cElDQTVhCmhqSC81M0ZoUk9kZUNmRHFIRWd1VFpXSnQxYytYTHZodjhFQmY4UGRxOUxVdmdKSGloRzY4VzA9Ci0tLS0tRU5EIFBSSVZBVEUgS0VZLS0tLS0K \
+	VOLUME_TOKEN_SIGNING_KEY_NAME=local-dev-2026-12-05 \
 	./bin/api --port 3000
 
 define setup_local_env
@@ -156,8 +156,8 @@ lint:
 
 .PHONY: generate-key
 generate-local-key:
-	# Generate a new ECDSA key pair (P-256)
-	openssl ecparam -name prime256v1 -genkey -noout -out private.pem
+	# Generate a new ECDSA key pair (P-384, for VOLUME_TOKEN_SIGNING_METHOD=ES384)
+	openssl ecparam -name secp384r1 -genkey -noout -out private.pem
 	openssl ec -in private.pem -pubout -out public.pem
 	# Update .env.local with the new private key and name stamped with today's date
 	KEY=$$(base64 -w0 private.pem); \

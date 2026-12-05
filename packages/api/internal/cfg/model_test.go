@@ -1,11 +1,17 @@
 package cfg
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"testing"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,6 +55,39 @@ func TestParse(t *testing.T) {
 		result, err := Parse()
 		require.NoError(t, err)
 		assert.Equal(t, content, result.VolumesToken.SigningKey)
+	})
+
+	t.Run("ES384 accepts a P-384 signing key", func(t *testing.T) {
+		t.Setenv("VOLUME_TOKEN_SIGNING_METHOD", "ES384")
+		t.Setenv("VOLUME_TOKEN_SIGNING_KEY", ecdsaSigningKeyEnv(t, elliptic.P384()))
+
+		result, err := Parse()
+		require.NoError(t, err)
+		assert.Equal(t, jwt.SigningMethodES384, result.VolumesToken.SigningMethod)
+	})
+
+	t.Run("ES384 rejects a P-256 signing key", func(t *testing.T) {
+		t.Setenv("VOLUME_TOKEN_SIGNING_METHOD", "ES384")
+		t.Setenv("VOLUME_TOKEN_SIGNING_KEY", ecdsaSigningKeyEnv(t, elliptic.P256()))
+
+		_, err := Parse()
+		assert.ErrorContains(t, err, "ES384 requires a 384-bit curve, but VOLUME_TOKEN_SIGNING_KEY is P-256")
+	})
+
+	t.Run("ES384 rejects a non-ECDSA signing key", func(t *testing.T) {
+		t.Setenv("VOLUME_TOKEN_SIGNING_METHOD", "ES384")
+
+		_, err := Parse()
+		assert.ErrorContains(t, err, "ES384 requires an ECDSA VOLUME_TOKEN_SIGNING_KEY")
+	})
+
+	t.Run("curve mismatch is ignored while volume tokens are disabled", func(t *testing.T) {
+		t.Setenv("VOLUME_TOKEN_ENABLED", "false")
+		t.Setenv("VOLUME_TOKEN_SIGNING_METHOD", "ES384")
+		t.Setenv("VOLUME_TOKEN_SIGNING_KEY", ecdsaSigningKeyEnv(t, elliptic.P256()))
+
+		_, err := Parse()
+		require.NoError(t, err)
 	})
 
 	t.Run("default persistent volume type by region is parsed as a map", func(t *testing.T) {
@@ -150,6 +189,17 @@ func TestParse(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, TLSConfig{}, config.TLS)
 	})
+}
+
+func ecdsaSigningKeyEnv(t *testing.T, curve elliptic.Curve) string {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+
+	return "ECDSA:" + base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }
 
 // removeEnv was mostly copied from the implementation of t.Setenv

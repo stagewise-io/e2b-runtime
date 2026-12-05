@@ -560,6 +560,11 @@ An issuer normally configures at least one accepted audience, binding a JWT to i
 An issuer may omit `audiences` only with no `audienceMatchPolicy`; this deliberately disables
 audience matching while issuer, signature, and temporal-claim verification remain required.
 
+Every issuer's RSA keys (RS* and PS*) must be at least 3072 bits. An issuer with
+`"strictAlgorithms": true` also rejects ES256 and EdDSA, leaving RS*/PS*, ES384 and ES512. JWKS
+keys that fail this policy are skipped. A JWKS with no remaining key fails verifier construction,
+and a token signed by a skipped key is rejected.
+
 The `/v1/management` operations are the cluster's half of a contract the workspace residency owns:
 project upsert (a project is a `public.teams` row created from a caller-supplied UUID; the tier is
 assigned once at creation from a local default and no push moves it; an optional cluster ID is
