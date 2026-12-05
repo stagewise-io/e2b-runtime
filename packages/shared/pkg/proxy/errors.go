@@ -176,7 +176,7 @@ func NewErrSandboxPlacementRefused(sandboxId string, message string, errorCode s
 	}
 }
 
-func (e SandboxCapacityError) Error() string {
+func (e *SandboxCapacityError) Error() string {
 	if e.Permanent {
 		return "sandbox cannot be placed on this cluster"
 	}

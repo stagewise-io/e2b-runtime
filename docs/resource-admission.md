@@ -302,7 +302,7 @@ docker run --rm --network host \
   -v "$PWD":/src:ro \
   -v e2b-admission-gomod:/go/pkg/mod \
   -v e2b-admission-gobuild:/root/.cache/go-build \
-  -w /tmp golang:1.26.8-bookworm sh -c '
+  -w /tmp golang:1.27.4-bookworm sh -c '
     go work init \
       /src/packages/api /src/packages/auth /src/packages/clickhouse \
       /src/packages/client-proxy /src/packages/dashboard-api /src/packages/db \

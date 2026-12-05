@@ -133,7 +133,7 @@ func (w *streamWriter) settleBody() {
 		// The documented way to tell the server to stop reading this request and close after the response.
 		_, _ = http.MaxBytesReader(w.ResponseWriter, io.NopCloser(strings.NewReader("+")), 0).Read(make([]byte, 1))
 	}
-	_ = w.body.Close()
+	_ = w.body.ReadCloser.Close()
 }
 
 // requestBody tracks how much of the request body the transport has taken.
@@ -154,6 +154,13 @@ func (b *requestBody) Read(p []byte) (int, error) {
 	}
 
 	return n, err
+}
+
+// Close leaves the body to settleBody. ReverseProxy closes the outbound body
+// as its handler returns, and the server's Close waits for a transport read
+// still blocked on the client; settleBody fails that read before closing.
+func (b *requestBody) Close() error {
+	return nil
 }
 
 // finished reports whether the transport has taken the whole body, so nothing

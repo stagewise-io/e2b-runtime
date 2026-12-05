@@ -2,13 +2,17 @@ package httpserver
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"time"
 
 	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c"
 )
 
 const (
@@ -27,53 +31,141 @@ func ConfigureH2C(server *http.Server) {
 		panic(err)
 	}
 
-	h2cHandler := h2c.NewHandler(handler, h2Server)
-	trackedH2CHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writer := &h2cResponseWriter{ResponseWriter: w}
-		defer func() {
-			// h2c can return a preface read error without closing the hijacked socket.
-			if writer.conn != nil {
-				_ = writer.conn.Close()
-			}
-		}()
-		h2cHandler.ServeHTTP(writer, r)
-	})
+	h2c := &h2cServer{server: h2Server, handler: handler}
 	// MaxBytesHandler needs the original writer's private requestTooLarge hook.
-	limitedH2CHandler := http.MaxBytesHandler(trackedH2CHandler, h2cUpgradeBodyLimit)
+	upgradeHandler := http.MaxBytesHandler(http.HandlerFunc(h2c.serveUpgrade), h2cUpgradeBodyLimit)
 
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isH2CUpgrade(r.Header) {
-			limitedH2CHandler.ServeHTTP(w, r)
+			upgradeHandler.ServeHTTP(w, r)
 
 			return
 		}
 		if r.Method == "PRI" && len(r.Header) == 0 && r.URL.Path == "*" && r.Proto == "HTTP/2.0" {
-			trackedH2CHandler.ServeHTTP(w, r)
+			h2c.servePriorKnowledge(w, r)
 
 			return
 		}
 
-		h2cHandler.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 	})
 }
 
-type h2cResponseWriter struct {
-	http.ResponseWriter
-
-	conn net.Conn
+// h2cServer takes over h2c connections itself instead of using x/net's h2c
+// handler, which hands ServeConn the request's server as its base config.
+// Since Go 1.27, x/net/http2 serves such a connection on a copy of that server
+// that Shutdown never reaches. Without a base config the connection is served
+// by the server ConfigureServer registered, whose Shutdown sends GOAWAY.
+type h2cServer struct {
+	server  *http2.Server
+	handler http.Handler
 }
 
-func (w *h2cResponseWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
+// servePriorKnowledge serves a connection whose client sent the HTTP/2 preface
+// (RFC 9113 Section 3.3); net/http has already read its "PRI" request line.
+func (s *h2cServer) servePriorKnowledge(w http.ResponseWriter, r *http.Request) {
+	conn, rw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
 
-func (w *h2cResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, buffered, err := http.NewResponseController(w.ResponseWriter).Hijack()
-	if err == nil {
-		w.conn = conn
+	const prefaceTail = "SM\r\n\r\n"
+	tail := make([]byte, len(prefaceTail))
+	if _, err := io.ReadFull(rw, tail); err != nil || string(tail) != prefaceTail {
+		return
 	}
 
-	return conn, buffered, err
+	s.server.ServeConn(newBufConn(conn, rw), &http2.ServeConnOpts{
+		Context:          r.Context(),
+		Handler:          s.handler,
+		SawClientPreface: true,
+	})
+}
+
+// serveUpgrade serves an HTTP/1.1 request that asks to upgrade to h2c
+// (RFC 7540 Section 3.2). Its body is read up front so the upgraded
+// connection can replay it as stream 1.
+func (s *h2cServer) serveUpgrade(w http.ResponseWriter, r *http.Request) {
+	settings, err := h2cSettings(r.Header)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+
+		return
+	}
+
+	body, err := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+
+		return
+	}
+
+	conn, rw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+
+		return
+	}
+	defer conn.Close()
+
+	if _, err := rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n"); err != nil {
+		return
+	}
+
+	s.server.ServeConn(newBufConn(conn, rw), &http2.ServeConnOpts{
+		Context:        r.Context(),
+		Handler:        s.handler,
+		UpgradeRequest: r,
+		Settings:       settings,
+	})
+}
+
+func h2cSettings(header http.Header) ([]byte, error) {
+	values := header.Values("HTTP2-Settings")
+	if len(values) != 1 {
+		return nil, fmt.Errorf("expected one HTTP2-Settings header, got %d", len(values))
+	}
+
+	settings, err := base64.RawURLEncoding.DecodeString(values[0])
+	if err != nil {
+		return nil, errors.Join(errors.New("decode HTTP2-Settings"), err)
+	}
+
+	return settings, nil
+}
+
+// newBufConn flushes rw and returns a connection that first yields whatever
+// the hijacked reader had already buffered.
+func newBufConn(conn net.Conn, rw *bufio.ReadWriter) net.Conn {
+	_ = rw.Flush()
+	if rw.Reader.Buffered() == 0 {
+		return conn
+	}
+
+	return &bufConn{Conn: conn, buffered: rw.Reader}
+}
+
+type bufConn struct {
+	net.Conn
+
+	buffered *bufio.Reader
+}
+
+func (c *bufConn) Read(p []byte) (int, error) {
+	if c.buffered == nil {
+		return c.Conn.Read(p)
+	}
+
+	n := c.buffered.Buffered()
+	if n == 0 {
+		c.buffered = nil
+
+		return c.Conn.Read(p)
+	}
+
+	return c.buffered.Read(p[:min(n, len(p))])
 }
 
 func newHTTP2Server() *http2.Server {
