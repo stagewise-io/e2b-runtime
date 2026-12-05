@@ -211,7 +211,15 @@ func checkKeyPolicy(algorithm string, key any, strictAlgorithms bool) error {
 		return fmt.Errorf("signing algorithm %q is not allowed", algorithm)
 	}
 
-	if rsaKey, ok := key.(*rsa.PublicKey); ok && rsaKey.N.BitLen() < minRSAKeyBits {
+	// jwkset loads a JWK that carries private parameters as *rsa.PrivateKey.
+	var rsaKey *rsa.PublicKey
+	switch key := key.(type) {
+	case *rsa.PublicKey:
+		rsaKey = key
+	case *rsa.PrivateKey:
+		rsaKey = &key.PublicKey
+	}
+	if rsaKey != nil && rsaKey.N.BitLen() < minRSAKeyBits {
 		return fmt.Errorf("RSA key is %d bits, below the %d-bit minimum", rsaKey.N.BitLen(), minRSAKeyBits)
 	}
 
