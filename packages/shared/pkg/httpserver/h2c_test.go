@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 )
 
 func TestConfigureH2CRejectsIncompleteOversizedUpgrade(t *testing.T) {
@@ -85,6 +86,62 @@ func TestConfigureH2CAcceptsHTTP2AndHTTP1(t *testing.T) {
 
 	require.Equal(t, http.StatusNoContent, h1Resp.StatusCode)
 	require.Equal(t, "HTTP/1.1", h1Resp.Proto)
+}
+
+func TestConfigureH2CUpgradeServesRequestAsFirstStream(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		w.Header().Set("X-Proto", r.Proto)
+		w.Header().Set("X-Body", string(body))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	ConfigureH2C(server.Config)
+	server.Start()
+	t.Cleanup(server.Close)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+
+	_, err = io.WriteString(conn, "POST /upload HTTP/1.1\r\nHost: sandbox.test\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABkAAQAAP__\r\nContent-Length: 5\r\n\r\nhello")
+	require.NoError(t, err)
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
+
+	_, err = io.WriteString(conn, http2.ClientPreface)
+	require.NoError(t, err)
+	framer := http2.NewFramer(conn, reader)
+	framer.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+	require.NoError(t, framer.WriteSettings())
+
+	for {
+		frame, err := framer.ReadFrame()
+		require.NoError(t, err)
+		headers, ok := frame.(*http2.MetaHeadersFrame)
+		if !ok {
+			continue
+		}
+
+		require.Equal(t, uint32(1), headers.StreamID)
+		require.Equal(t, "204", headers.PseudoValue("status"))
+		values := map[string]string{}
+		for _, field := range headers.RegularFields() {
+			values[field.Name] = field.Value
+		}
+		require.Equal(t, "HTTP/2.0", values["x-proto"])
+		require.Equal(t, "hello", values["x-body"])
+
+		return
+	}
 }
 
 func TestConfigureH2CLimitsUpgradeRequestBodyOnly(t *testing.T) {
