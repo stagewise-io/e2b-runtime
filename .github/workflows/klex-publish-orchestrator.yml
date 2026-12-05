@@ -215,6 +215,7 @@ jobs:
         with:
           image: ${{ steps.repository.outputs.url }}
           digest: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+          source-commit: ${{ needs.build.outputs.commit }}
 
       - name: Summary
         env:
