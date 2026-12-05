@@ -1,6 +1,7 @@
 package cfg
 
 import (
+	"crypto/ecdsa"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -267,6 +268,18 @@ func (c VolumesTokenConfig) validate() error {
 
 	if len(missing) > 0 {
 		return fmt.Errorf("VOLUME_TOKEN_ENABLED is set but the following are missing: %s", strings.Join(missing, ", "))
+	}
+
+	// golang-jwt only rejects a curve that does not match the method when it
+	// signs, which would surface as a failed token request instead of at startup.
+	if method, ok := c.SigningMethod.(*jwt.SigningMethodECDSA); ok {
+		key, ok := c.SigningKey.(*ecdsa.PrivateKey)
+		if !ok {
+			return fmt.Errorf("VOLUME_TOKEN_SIGNING_METHOD %s requires an ECDSA VOLUME_TOKEN_SIGNING_KEY", method.Alg())
+		}
+		if bits := key.Curve.Params().BitSize; bits != method.CurveBits {
+			return fmt.Errorf("VOLUME_TOKEN_SIGNING_METHOD %s requires a %d-bit curve, but VOLUME_TOKEN_SIGNING_KEY is %s", method.Alg(), method.CurveBits, key.Curve.Params().Name)
+		}
 	}
 
 	return nil
