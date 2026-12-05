@@ -1,0 +1,160 @@
+name: Attest image
+description: >-
+  Attest SLSA build provenance and an SPDX SBOM for a pushed image digest with
+  GitHub artifact attestations, push both to the registry as OCI referrers, and
+  verify them. A digest that already verifies is not attested again, and a
+  reused digest that does not verify is left unsigned with a warning. The job
+  needs id-token: write, attestations: write, and a registry login that can
+  push to the image's repository.
+
+inputs:
+  image:
+    description: Image repository; a trailing :tag or @digest is ignored.
+    required: true
+  digest:
+    description: Image digest (sha256:...). Defaults to the digest in image.
+    required: false
+    default: ''
+  source-commit:
+    description: >-
+      Full commit SHA the image was built from, when it differs from the
+      workflow commit. Provenance still names the workflow commit; a separate
+      pinned-source statement links this commit to it.
+    required: false
+    default: ''
+  reused:
+    description: >-
+      'true' when the digest was published by an earlier run. Its attestations
+      must come from the run that built it, so this run never signs them.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - id: subject
+      name: Resolve the image subject
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+        SOURCE_COMMIT: ${{ inputs.source-commit }}
+      run: |
+        set -euo pipefail
+        name="${IMAGE%@*}"
+        [[ -n "$DIGEST" || "$IMAGE" != *@* ]] || DIGEST="${IMAGE##*@}"
+        [[ "${name##*/}" != *:* ]] || name="${name%:*}"
+        [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+          echo "Unexpected image digest: $DIGEST" >&2
+          exit 1
+        }
+        source="${SOURCE_COMMIT:-$GITHUB_SHA}"
+        [[ "$source" =~ ^[0-9a-f]{40}$ ]] || {
+          echo "Unexpected source commit: $source" >&2
+          exit 1
+        }
+        {
+          echo "name=$name"
+          echo "digest=$DIGEST"
+          echo "source=$source"
+          if [[ "$source" == "$GITHUB_SHA" ]]; then echo 'pinned=false'; else echo 'pinned=true'; fi
+        } >>"$GITHUB_OUTPUT"
+
+    - id: existing
+      name: Check for existing attestations
+      shell: bash
+      env:
+        SUBJECT: ${{ steps.subject.outputs.name }}@${{ steps.subject.outputs.digest }}
+        SOURCE: ${{ steps.subject.outputs.source }}
+        REUSED: ${{ inputs.reused }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        if bash "$GITHUB_ACTION_PATH/verify.sh" 2>/dev/null; then
+          echo "$SUBJECT already has provenance and SBOM attestations for $SOURCE"
+          echo 'attest=false' >>"$GITHUB_OUTPUT"
+        elif [[ "$REUSED" == true ]]; then
+          echo "::warning::Reused $SUBJECT has no verifiable attestations for $SOURCE; this run did not build it, so it signs none"
+          echo 'attest=false' >>"$GITHUB_OUTPUT"
+        else
+          echo 'attest=true' >>"$GITHUB_OUTPUT"
+        fi
+
+    - id: syft
+      if: steps.existing.outputs.attest == 'true'
+      uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+
+    - name: Generate the image SBOM
+      if: steps.existing.outputs.attest == 'true'
+      shell: bash
+      env:
+        SUBJECT: ${{ steps.subject.outputs.name }}@${{ steps.subject.outputs.digest }}
+        SYFT: ${{ steps.syft.outputs.cmd }}
+        SYFT_CHECK_FOR_APP_UPDATE: 'false'
+      run: |
+        set -euo pipefail
+        "$SYFT" scan "registry:$SUBJECT" --quiet --output "spdx-json=$RUNNER_TEMP/image.spdx.json"
+
+    - name: Attest build provenance
+      if: steps.existing.outputs.attest == 'true'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: ${{ steps.subject.outputs.name }}
+        subject-digest: ${{ steps.subject.outputs.digest }}
+        push-to-registry: true
+        create-storage-record: false
+
+    # Generated provenance names the workflow commit. A pinned build also
+    # signs a statement naming the older commit the workflow checked out.
+    - name: Write the pinned source statement
+      if: steps.existing.outputs.attest == 'true' && steps.subject.outputs.pinned == 'true'
+      shell: bash
+      env:
+        SOURCE: ${{ steps.subject.outputs.source }}
+      run: |
+        set -euo pipefail
+        jq -n \
+          --arg uri "git+$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+          --arg source "$SOURCE" \
+          --arg workflow "$GITHUB_SHA" \
+          '{uri: $uri, gitCommit: $source, workflowCommit: $workflow}' >"$RUNNER_TEMP/source.json"
+
+    - name: Attest the pinned source
+      if: steps.existing.outputs.attest == 'true' && steps.subject.outputs.pinned == 'true'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: ${{ steps.subject.outputs.name }}
+        subject-digest: ${{ steps.subject.outputs.digest }}
+        predicate-type: https://klex.bot/attestations/pinned-source/v1
+        predicate-path: ${{ runner.temp }}/source.json
+        push-to-registry: true
+        create-storage-record: false
+
+    - name: Attest SBOM
+      if: steps.existing.outputs.attest == 'true'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: ${{ steps.subject.outputs.name }}
+        subject-digest: ${{ steps.subject.outputs.digest }}
+        sbom-path: ${{ runner.temp }}/image.spdx.json
+        push-to-registry: true
+        create-storage-record: false
+
+    - name: Verify attestations
+      if: steps.existing.outputs.attest == 'true'
+      shell: bash
+      env:
+        SUBJECT: ${{ steps.subject.outputs.name }}@${{ steps.subject.outputs.digest }}
+        SOURCE: ${{ steps.subject.outputs.source }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        for attempt in 1 2 3 4 5; do
+          if bash "$GITHUB_ACTION_PATH/verify.sh"; then
+            echo "Verified provenance and SBOM attestations for $SUBJECT"
+            exit 0
+          fi
+          sleep $((attempt * 5))
+        done
+        echo "Could not verify the attestations of $SUBJECT" >&2
+        exit 1

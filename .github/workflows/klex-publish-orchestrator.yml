@@ -130,6 +130,7 @@ jobs:
     timeout-minutes: 45
     environment: ${{ inputs.environment || 'preview' }}
     permissions:
+      attestations: write
       contents: read
       id-token: write
     steps:
@@ -198,6 +199,24 @@ jobs:
             VERSION=${{ needs.build.outputs.version }}
           cache-from: type=gha,scope=klex-orchestrator
           cache-to: type=gha,mode=max,scope=klex-orchestrator
+
+      # The workspace holds the pinned runtime source, which can predate the
+      # attestation action, so take the action from this workflow's commit.
+      - name: Checkout attestation action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .klex-workflow
+          sparse-checkout: .github/actions/attest-image
+
+      - name: Attest host-binary bundle
+        uses: ./.klex-workflow/.github/actions/attest-image
+        with:
+          image: ${{ steps.repository.outputs.url }}
+          digest: ${{ steps.push.outputs.digest || steps.existing.outputs.digest }}
+          source-commit: ${{ needs.build.outputs.commit }}
+          reused: ${{ steps.existing.outputs.exists == 'true' }}
 
       - name: Summary
         env:

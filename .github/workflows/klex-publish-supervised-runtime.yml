@@ -62,6 +62,7 @@ jobs:
     timeout-minutes: 30
     environment: ${{ inputs.environment }}
     permissions:
+      attestations: write
       contents: read
       id-token: write
     steps:
@@ -136,6 +137,11 @@ jobs:
           immutable="${image%:*}@$digest"
           jq --arg image "$immutable" '. + {publishedImage: $image}' "$plan" >runtime-context/published-release.json
           echo "image=$immutable" >>"$GITHUB_OUTPUT"
+      - name: Attest supervised runtime image
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ steps.release.outputs.image }}
+          reused: ${{ steps.release.outputs.reused == 'true' }}
       - name: Release summary
         env:
           IMAGE: ${{ steps.release.outputs.image }}
