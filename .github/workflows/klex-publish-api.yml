@@ -123,6 +123,7 @@ jobs:
         with:
           image: ${{ steps.meta.outputs.repository_url }}
           digest: ${{ steps.build.outputs.digest || steps.existing.outputs.digest }}
+          reused: ${{ steps.existing.outputs.exists == 'true' }}
 
       - name: Summary
         env:
