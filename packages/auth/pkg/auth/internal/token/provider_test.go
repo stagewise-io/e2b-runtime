@@ -74,7 +74,7 @@ func TestNewVerifier_DisabledConfigReturnsNil(t *testing.T) {
 func TestVerifier_VerifyJWT(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -117,9 +117,9 @@ func TestVerifier_VerifyJWT(t *testing.T) {
 func TestVerifier_VerifyMultipleJWTIssuers(t *testing.T) {
 	t.Parallel()
 
-	privateKey1, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey1, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
-	privateKey2, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey2, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const (

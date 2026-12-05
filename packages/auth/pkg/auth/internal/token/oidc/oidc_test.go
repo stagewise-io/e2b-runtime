@@ -40,7 +40,7 @@ func (s *stubIdentityLookup) GetUserIdentity(_ context.Context, iss, sub string)
 func TestVerifier_Verify(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -81,7 +81,7 @@ func TestVerifier_Verify(t *testing.T) {
 func TestVerifier_IdentityNotFound(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -118,7 +118,7 @@ func TestVerifier_IdentityNotFound(t *testing.T) {
 func TestVerifier_IdentityLookupError(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -157,7 +157,7 @@ func TestVerifier_IdentityLookupError(t *testing.T) {
 func TestVerifier_RejectsWrongAudience(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -194,7 +194,7 @@ func TestVerifier_RejectsWrongAudience(t *testing.T) {
 func TestNewVerifier_DiscoveryIssuerMismatch(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -216,7 +216,7 @@ func TestNewVerifier_DiscoveryIssuerMismatch(t *testing.T) {
 func TestIdentityVerifier_ReportsClaimsWithoutResolving(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -261,7 +261,7 @@ func TestIdentityVerifier_ReportsClaimsWithoutResolving(t *testing.T) {
 func TestIdentityVerifier_RejectsATokenWithNoSubject(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	const keyID = "test-key"
@@ -296,7 +296,7 @@ func TestIdentityVerifier_RejectsATokenWithNoSubject(t *testing.T) {
 func TestNewIdentityVerifier_RejectsADiscoveryIssuerMismatch(t *testing.T) {
 	t.Parallel()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	privateKey, err := rsa.GenerateKey(rand.Reader, 3072)
 	require.NoError(t, err)
 
 	server := jwks.NewTestServer(t, &privateKey.PublicKey, "test-key", jose.RS256, "https://someone-else.example.com")

@@ -2,6 +2,7 @@ package jwks
 
 import (
 	"context"
+	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,12 @@ import (
 // httpTimeout is the timeout used for discovery and JWKS HTTP requests.
 const httpTimeout = 10 * time.Second
 
+// minRSAKeyBits is the smallest RSA modulus accepted from any issuer.
+const minRSAKeyBits = 3072
+
+// strictRejectedAlgorithms are refused when Config.StrictAlgorithms is set.
+var strictRejectedAlgorithms = []string{jwt.SigningMethodES256.Alg(), jwt.SigningMethodEdDSA.Alg()}
+
 // Option customizes a Verifier beyond the issuer configuration.
 type Option func(*Verifier)
 
@@ -33,10 +40,11 @@ func WithParserOptions(options ...jwt.ParserOption) Option {
 
 // Verifier verifies JWTs against the JWKS of a single OIDC issuer.
 type Verifier struct {
-	keyfunc       keyfunc.Keyfunc
-	storage       jwkset.Storage
-	audiences     []string
-	parserOptions []jwt.ParserOption
+	keyfunc          keyfunc.Keyfunc
+	storage          jwkset.Storage
+	audiences        []string
+	parserOptions    []jwt.ParserOption
+	strictAlgorithms bool
 }
 
 // discoveryDocument is a minimal subset of the OIDC discovery document
@@ -115,7 +123,7 @@ func newVerifier(ctx context.Context, entry Config, jwksURL string, httpClient *
 		return nil, fmt.Errorf("create JWKS storage: %w", err)
 	}
 
-	if _, err := validMethodsFromStorage(ctx, storage); err != nil {
+	if _, err := validMethodsFromStorage(ctx, storage, entry.StrictAlgorithms); err != nil {
 		return nil, fmt.Errorf("validate JWKS signing algorithms: %w", err)
 	}
 
@@ -133,10 +141,11 @@ func newVerifier(ctx context.Context, entry Config, jwksURL string, httpClient *
 	}
 
 	verifier := &Verifier{
-		keyfunc:       keyFunc,
-		storage:       storage,
-		audiences:     entry.Issuer.Audiences,
-		parserOptions: parserOptions,
+		keyfunc:          keyFunc,
+		storage:          storage,
+		audiences:        entry.Issuer.Audiences,
+		parserOptions:    parserOptions,
+		strictAlgorithms: entry.StrictAlgorithms,
 	}
 	for _, option := range options {
 		option(verifier)
@@ -145,7 +154,11 @@ func newVerifier(ctx context.Context, entry Config, jwksURL string, httpClient *
 	return verifier, nil
 }
 
-func validMethodsFromStorage(ctx context.Context, storage jwkset.Storage) ([]string, error) {
+// validMethodsFromStorage returns the signing algorithms of the JWKS keys that
+// satisfy the key policy. Keys failing the policy are skipped so a JWKS that
+// mixes them with compliant keys (for example during a rotation) keeps
+// working; it is an error only when no key remains.
+func validMethodsFromStorage(ctx context.Context, storage jwkset.Storage, strictAlgorithms bool) ([]string, error) {
 	keys, err := storage.KeyReadAll(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read JWKS keys: %w", err)
@@ -156,14 +169,12 @@ func validMethodsFromStorage(ctx context.Context, storage jwkset.Storage) ([]str
 
 	methods := make([]string, 0, len(keys))
 	seen := make(map[string]struct{}, len(keys))
+	var rejected []error
 	for _, key := range keys {
 		metadata := key.Marshal()
 		algorithm := metadata.ALG.String()
 		if algorithm == "" {
 			return nil, fmt.Errorf("JWKS key %q is missing alg", metadata.KID)
-		}
-		if _, ok := seen[algorithm]; ok {
-			continue
 		}
 
 		method := jwt.GetSigningMethod(algorithm)
@@ -173,11 +184,38 @@ func validMethodsFromStorage(ctx context.Context, storage jwkset.Storage) ([]str
 			return nil, fmt.Errorf("JWKS key %q uses unsupported signing algorithm %q", metadata.KID, algorithm)
 		}
 
+		if err := checkKeyPolicy(algorithm, key.Key(), strictAlgorithms); err != nil {
+			rejected = append(rejected, fmt.Errorf("JWKS key %q: %w", metadata.KID, err))
+
+			continue
+		}
+
+		if _, ok := seen[algorithm]; ok {
+			continue
+		}
 		seen[algorithm] = struct{}{}
 		methods = append(methods, algorithm)
 	}
 
+	if len(methods) == 0 {
+		return nil, fmt.Errorf("JWKS contains no keys allowed by the signing policy: %w", errors.Join(rejected...))
+	}
+
 	return methods, nil
+}
+
+// checkKeyPolicy enforces the RSA key-size floor on every issuer and, with
+// strictAlgorithms, rejects ES256 and EdDSA.
+func checkKeyPolicy(algorithm string, key any, strictAlgorithms bool) error {
+	if strictAlgorithms && slices.Contains(strictRejectedAlgorithms, algorithm) {
+		return fmt.Errorf("signing algorithm %q is not allowed", algorithm)
+	}
+
+	if rsaKey, ok := key.(*rsa.PublicKey); ok && rsaKey.N.BitLen() < minRSAKeyBits {
+		return fmt.Errorf("RSA key is %d bits, below the %d-bit minimum", rsaKey.N.BitLen(), minRSAKeyBits)
+	}
+
+	return nil
 }
 
 // Verify parses and validates the supplied token string and returns its
@@ -187,7 +225,7 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (jwt.MapClaim
 		return nil, errors.New("JWKS verifier is not configured")
 	}
 
-	validMethods, err := validMethodsFromStorage(ctx, v.storage)
+	validMethods, err := validMethodsFromStorage(ctx, v.storage, v.strictAlgorithms)
 	if err != nil {
 		return nil, fmt.Errorf("validate JWKS signing algorithms: %w", err)
 	}
@@ -195,7 +233,17 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (jwt.MapClaim
 
 	claims := jwt.MapClaims{}
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
-		return v.keyfunc.KeyfuncCtx(ctx)(token)
+		key, err := v.keyfunc.KeyfuncCtx(ctx)(token)
+		if err != nil {
+			return nil, err
+		}
+		// A weak key can share its algorithm with a compliant one, so the
+		// method allowlist alone does not cover the RSA floor.
+		if err := checkKeyPolicy(token.Method.Alg(), key, v.strictAlgorithms); err != nil {
+			return nil, err
+		}
+
+		return key, nil
 	}, parserOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to verify token: %w", err)

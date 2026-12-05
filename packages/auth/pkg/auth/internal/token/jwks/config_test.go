@@ -1,6 +1,7 @@
 package jwks
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -178,4 +179,17 @@ func TestEntry_Validate(t *testing.T) {
 			require.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
+}
+
+func TestConfig_UnmarshalStrictAlgorithms(t *testing.T) {
+	t.Parallel()
+
+	var entry Config
+	require.NoError(t, json.Unmarshal([]byte(`{"issuer":{"url":"https://issuer.example.com"},"strictAlgorithms":true}`), &entry))
+	require.True(t, entry.StrictAlgorithms)
+	require.True(t, entry.Normalized().StrictAlgorithms)
+
+	entry = Config{}
+	require.NoError(t, json.Unmarshal([]byte(`{"issuer":{"url":"https://issuer.example.com"}}`), &entry))
+	require.False(t, entry.StrictAlgorithms)
 }
