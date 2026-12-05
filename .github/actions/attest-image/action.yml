@@ -17,7 +17,8 @@ inputs:
   source-commit:
     description: >-
       Full commit SHA the image was built from, when it differs from the
-      workflow commit. The provenance then names this commit as its source.
+      workflow commit. Provenance still names the workflow commit; a separate
+      pinned-source statement links this commit to it.
     required: false
     default: ''
 
