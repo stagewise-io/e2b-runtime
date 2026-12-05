@@ -101,6 +101,12 @@ uses `OnDelete`, so publication and image promotion cannot automatically restart
 busy hosts. Initial cutover and rollback require maintenance and verified-empty
 hosts; automated workload-aware host rollover is not implemented here.
 
+The Klex publish workflows for the API image, the host-binary bundle and the
+supervised runtime image attest each published digest with GitHub artifact
+attestations: signed SLSA build provenance and a syft SPDX SBOM, pushed to ECR as
+OCI referrers and verified with `gh attestation verify` before the job succeeds.
+Nothing checks them at admission yet.
+
 See [supervised-runtime.md](supervised-runtime.md) for publication and cutover.
 
 ## Services
