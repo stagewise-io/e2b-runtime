@@ -213,7 +213,9 @@ var (
 	// FsOnlyResumeAPIFlag accepts memory:false on resume/connect of a
 	// memory-inclusive snapshot (an explicit cold-boot rescue). Off = the
 	// request is rejected, never silently downgraded to a memory restore.
-	FsOnlyResumeAPIFlag = NewBoolFlag("fs-only-resume-api", false)
+	// Self-hosted cells without LaunchDarkly opt in with FS_ONLY_RESUME_API on
+	// the API; a live flag still takes precedence.
+	FsOnlyResumeAPIFlag = NewBoolFlag("fs-only-resume-api", envBoolOr("FS_ONLY_RESUME_API", false))
 
 	// PrebootFsRecoveryFlag runs a jailed filesystem recovery before every cold
 	// boot of a rootfs that was not frozen at pause (fs_quiesced absent/false).
@@ -651,7 +653,10 @@ var (
 	// files, which the drop-in template changes once, so those deployments
 	// rebuild their base layers on landing whatever this flag says.
 	// Disabled by default: the unit keeps the request it carries today.
-	BuildEnvdMemoryProtection = NewBoolFlag("build-envd-memory-protection", false)
+	// Self-hosted cells without LaunchDarkly opt in with
+	// BUILD_ENVD_MEMORY_PROTECTION, read by the orchestrator that builds the
+	// template; a live flag still takes precedence.
+	BuildEnvdMemoryProtection = NewBoolFlag("build-envd-memory-protection", envBoolOr("BUILD_ENVD_MEMORY_PROTECTION", false))
 
 	// NBDConnectionsPerDevice the number of NBD socket connections per device
 	NBDConnectionsPerDevice = NewIntFlag("nbd-connections-per-device", 1)
