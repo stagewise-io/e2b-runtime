@@ -1094,6 +1094,8 @@ sequenceDiagram
   (`RebootSandbox`) even when the snapshot includes memory, as a self-serve rescue when the
   restored memory state is unusable. Gated per team by the `fs-only-resume-api` flag; when off
   the request is rejected with an explicit error, never silently downgraded to a memory restore.
+  Self-hosted APIs without LaunchDarkly enable it with `FS_ONLY_RESUME_API=true` before startup;
+  an evaluated LaunchDarkly flag still takes precedence.
   The disk has crash-recovery semantics (unflushed pre-pause writes are lost), nothing durable
   is mutated (the memory snapshot survives untouched), and auto-resume never takes this path —
   traffic always memory-resumes. The one way a memory-preferring sandbox ends up with a
@@ -1200,6 +1202,16 @@ before process startup to enable it. Unset, empty, or invalid values keep the di
 fallback; an evaluated LaunchDarkly flag still takes precedence. The phase honors the
 registered `minFreeDiskMb` target; enabling it does not change team limits or existing
 snapshots. Restart with the new binary and environment before building a new candidate.
+
+`build-envd-memory-protection` (disabled by default, evaluated once per build with the template
+and team contexts) bakes a real cgroup v2 memory reservation for envd into the rootfs:
+`envd.service` requests `MemoryMin=128M`/`MemoryLow=256M` and a `system.slice` drop-in requests
+the same, because the kernel grants a cgroup no more than its parent's grant and the slice
+otherwise requests none. Off, the unit keeps its `MemoryMin=50M` request, which the kernel grants
+as zero. The setting enters the base-layer cache key, and only templates built after it is
+enabled carry it; existing snapshots keep the unit they were built with. Self-hosted
+orchestrators without LaunchDarkly set `BUILD_ENVD_MEMORY_PROTECTION=true` before startup, with
+the same precedence as above.
 
 Template creation holds node work through foreground setup and asynchronous build completion,
 including layer uploads, synchronous cleanup, and final status publication. Cancellation can mark
